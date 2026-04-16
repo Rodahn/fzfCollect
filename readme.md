@@ -158,7 +158,7 @@ This separation keeps your workflows:
 
 ## License
 
-MIT (or your preferred license)
+MIT
 
 ---
 

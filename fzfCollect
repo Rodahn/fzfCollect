@@ -84,20 +84,34 @@ path={}
 
 if [ -f "$path" ]; then
   echo "=== FILE ==="
+  file_out=$(/usr/bin/file --brief --mime "$path" 2>/dev/null)
+  echo "$file_out"
+  echo
   /usr/bin/ls -lh -- "$path"
   echo
-  echo "--- HEAD ---"
-  /usr/bin/head -n 10 -- "$path"
-  echo
-  echo "--- TAIL ---"
-  /usr/bin/tail -n 10 -- "$path"
+
+  # detect text vs binary via mime
+  case "$file_out" in
+    text/*|*/json|*/xml|*/javascript|*/x-shellscript)
+      echo "--- HEAD ---"
+      /usr/bin/head -n 10 -- "$path" 2>&1 || echo "[head failed]"
+      echo
+      echo "--- TAIL ---"
+      /usr/bin/tail -n 10 -- "$path" 2>&1 || echo "[tail failed]"
+      ;;
+    *)
+      echo "[binary or non-text file — preview skipped]"
+      ;;
+  esac
 
 elif [ -d "$path" ]; then
   echo "=== DIRECTORY ==="
+  /usr/bin/file -- "$path"
+  echo
   /usr/bin/ls -ld -- "$path"
   echo
   echo "--- CONTENTS ---"
-  /usr/bin/ls -lhA -- "$path" | /usr/bin/head -20
+  /usr/bin/ls -lhA -- "$path" 2>&1 | /usr/bin/head -20
   echo
   /usr/bin/du -sh -- "$path" 2>/dev/null
 
@@ -105,6 +119,7 @@ else
   echo "Unknown type"
 fi
 '
+
 
 search_term=""
 

@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+set -uo pipefail   # removed -e so we control failures manually
+
+if [[ $# -lt 3 ]]; then
+  echo "Usage: fzfCollect <root_folder> <mode> <output_file>"
+  exit 1
+fi
+
+root="$1"
+mode="$2"
+output="$3"
+
+[[ -d "$root" ]] || { echo "Invalid root folder"; exit 1; }
+
+case "$mode" in
+  files)        find_opts=(-type f) ;;
+  directories)  find_opts=(-type d) ;;
+  both)         find_opts=() ;;
+  *) echo "Invalid mode"; exit 1 ;;
+esac
+
+index_file=$(mktemp)
+preview_cache=$(mktemp -d)
+
+cleanup() {
+  rm -rf "$index_file" "$preview_cache"
+}
+trap cleanup EXIT
+
+# --- hash function (linux + mac compatible) ---
+hash_path() {
+  if command -v sha1sum >/dev/null 2>&1; then
+    printf '%s' "$1" | sha1sum | awk '{print $1}'
+  else
+    # macOS fallback
+    printf '%s' "$1" | shasum | awk '{print $1}'
+  fi
+}
+
+echo "Building index and preview cache..."
+
+# --- safe traversal ---
+while IFS= read -r -d '' path || [[ -n "$path" ]]; do
+  {
+    printf '%s\n' "$path" >> "$index_file"
+
+    cache_key=$(hash_path "$path")
+    cache_file="$preview_cache/$cache_key"
+
+    if [[ -f "$path" ]]; then
+      {
+        echo "=== FILE ==="
+        ls -lh -- "$path" 2>&1 || echo "[ls failed]"
+        echo
+        echo "--- HEAD ---"
+        head -n 10 -- "$path" 2>&1 || echo "[head failed]"
+        echo
+        echo "--- TAIL ---"
+        tail -n 10 -- "$path" 2>&1 || echo "[tail failed]"
+      } > "$cache_file"
+
+    elif [[ -d "$path" ]]; then
+      {
+        echo "=== DIRECTORY ==="
+        ls -ld -- "$path" 2>&1 || echo "[ls failed]"
+        echo
+        echo "--- CONTENTS ---"
+        ls -lhA -- "$path" 2>&1 | head -20 || echo "[list failed]"
+        echo
+        du -sh -- "$path" 2>/dev/null | awk '{print "Size: "$1}' || echo "Size: unknown"
+      } > "$cache_file"
+    fi
+
+  } || {
+    echo "Error processing: $path" >&2
+  }
+
+done < <(find "$root" "${find_opts[@]}" -print0 2>/dev/null)
+
+echo "Index built: $(wc -l < "$index_file") items"
+
+preview_cmd='
+path={}
+
+if [ -f "$path" ]; then
+  echo "=== FILE ==="
+  /usr/bin/ls -lh -- "$path"
+  echo
+  echo "--- HEAD ---"
+  /usr/bin/head -n 10 -- "$path"
+  echo
+  echo "--- TAIL ---"
+  /usr/bin/tail -n 10 -- "$path"
+
+elif [ -d "$path" ]; then
+  echo "=== DIRECTORY ==="
+  /usr/bin/ls -ld -- "$path"
+  echo
+  echo "--- CONTENTS ---"
+  /usr/bin/ls -lhA -- "$path" | /usr/bin/head -20
+  echo
+  /usr/bin/du -sh -- "$path" 2>/dev/null
+
+else
+  echo "Unknown type"
+fi
+'
+
+search_term=""
+
+while true; do
+  result=$(fzf \
+    --preview "$preview_cmd" \
+    --preview-window=right:50% \
+    --query "$search_term" \
+    --print-query < "$index_file")
+
+  search_term=$(head -n1 <<< "$result")
+  path=$(tail -n1 <<< "$result")
+
+  [[ -z "$path" ]] && break
+
+  printf '%s\n' "$path" >> "$output"
+  echo "Added: $path"
+done
